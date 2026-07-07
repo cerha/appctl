@@ -276,7 +276,8 @@ class GunicornCtl(AppCtl):
         if config.app_type == 'asgi':
             args += ['--worker-class', 'uvicorn.workers.UvicornWorker']
         args.append(config.module)
-        return args, {'PYTHONOPTIMIZE': '0', config.config_env: config_file}
+        return args, {'PYTHONOPTIMIZE': '0', 'PYTHONUNBUFFERED': '1',
+                      config.config_env: config_file}
 
 
 class UwsgiCtl(AppCtl):
@@ -297,7 +298,8 @@ class UwsgiCtl(AppCtl):
             args += ['--python-path', f'{self.site_dir}/{config.python_path}']
         args += ['--optimize', '0',
                  '--route-run', f'addvar:{config.config_env}={config_file}']
-        return args, {'PYTHONOPTIMIZE': '0', config.config_env: config_file}
+        return args, {'PYTHONOPTIMIZE': '0', 'PYTHONUNBUFFERED': '1',
+                      config.config_env: config_file}
 
 
 class SystemdCtl(AppCtl):

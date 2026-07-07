@@ -48,3 +48,15 @@ files, absent locally, are left untouched).
 Install by symlinking onto your `load-path`, e.g.:
 
     ln -s "$PWD/appctl.el" ~/.emacs.d/local/appctl.el
+
+## Seeing `print` output
+
+Python block-buffers stdout when it is not a terminal, so `print()` from the
+app may not reach the logs until the buffer fills (tracebacks still show up —
+they are logged to stderr, which is flushed per record).  appctl runs local
+`gunicorn`/`uwsgi` with `PYTHONUNBUFFERED=1` so their output appears at once.
+
+For a `systemd` service the environment is controlled by the unit, not by
+appctl, so add `PYTHONUNBUFFERED=1` to its environment.  Using `logging`
+instead of `print` avoids the issue too, as handlers flush on each record.
+
