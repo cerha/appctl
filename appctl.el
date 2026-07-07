@@ -19,6 +19,7 @@
 
 (require 'comint)
 (require 'compile)
+(require 'seq)
 
 (defgroup appctl nil
   "Front-end for the appctl script."
@@ -40,6 +41,12 @@
 Kept only for the current Emacs session (never written to disk) and cleared
 on a wrong password or by `appctl-forget-password'.")
 
+(defvar-local appctl--path-remap nil
+  "Alist of (REMOTE-PREFIX . LOCAL-PREFIX) rewrites for traceback paths.")
+
+(defvar appctl--remote-home-cache nil
+  "Alist mapping ssh host to its remote $HOME, filled on demand.")
+
 (defun appctl-forget-password ()
   "Forget the cached sudo password."
   (interactive)
@@ -60,10 +67,11 @@ rejected one.  STRING is the latest chunk of process output."
                         (setq appctl--sudo-password (read-passwd "Sudo password: ")))
                    "\n")))))
 
-(defun appctl--comint (name command)
+(defun appctl--comint (name command &optional remap)
   "Run COMMAND in a comint buffer named NAME, answering sudo prompts.
-A pty gives ssh -t a terminal, so remote sudo prompts appear as output and
-are handled by `appctl--password-filter'.  Returns the buffer."
+A pty gives ssh -t a terminal, so remote sudo prompts appear as output and are
+handled by `appctl--password-filter'.  REMAP, when non-nil, is an alist of
+remote-to-local path rewrites for traceback navigation.  Returns the buffer."
   (let* ((buffer (get-buffer-create name))
          (proc (get-buffer-process buffer)))
     (when proc (delete-process proc))
@@ -73,19 +81,79 @@ are handled by `appctl--password-filter'.  Returns the buffer."
       ;; Recognise tracebacks in the output so next-error can jump to them,
       ;; while keeping the comint pty for interactive (sudo) prompts.
       (compilation-shell-minor-mode 1)
+      (setq appctl--path-remap remap)
+      (setq-local compilation-parse-errors-filename-function #'appctl--remap-filename)
       (add-hook 'comint-output-filter-functions #'appctl--password-filter nil t)
       (let ((inhibit-read-only t))
         (erase-buffer))  ; Drop output of the previous run.
       (comint-exec buffer name "sh" nil (list "-c" command)))
     buffer))
 
-(defun appctl--backend (app)
-  "Return the backend configured in APP's ini (\"gunicorn\" if unset)."
+(defun appctl--remap-filename (filename)
+  "Rewrite a remote FILENAME to its local source path per `appctl--path-remap'.
+Used as `compilation-parse-errors-filename-function' so `next-error' opens the
+local file being developed instead of the unreachable remote path."
+  (or (seq-some (lambda (pair)
+                  (when (string-prefix-p (car pair) filename)
+                    (concat (cdr pair) (substring filename (length (car pair))))))
+                appctl--path-remap)
+      filename))
+
+(defun appctl--ini-value (app key)
+  "Return the (single-line) value of KEY in APP's ini, or nil."
   (with-temp-buffer
     (insert-file-contents (expand-file-name app))
-    (if (re-search-forward "^[ \t]*backend[ \t]*=[ \t]*\\([^ \t\n]+\\)" nil t)
-        (match-string 1)
-      "gunicorn")))
+    (when (re-search-forward
+           (concat "^[ \t]*" (regexp-quote key) "[ \t]*=[ \t]*\\(.+?\\)[ \t]*$") nil t)
+      (match-string 1))))
+
+(defun appctl--backend (app)
+  "Return the backend configured in APP's ini (\"gunicorn\" if unset)."
+  (or (appctl--ini-value app "backend") "gunicorn"))
+
+(defun appctl--remote-home (host)
+  "Return the remote HOME directory for ssh HOST, cached per session.
+Nil if it cannot be determined without interaction (BatchMode ssh)."
+  (or (cdr (assoc host appctl--remote-home-cache))
+      (let ((home (with-temp-buffer
+                    (when (eq 0 (call-process "ssh" nil t nil
+                                              "-o" "BatchMode=yes" host "echo $HOME"))
+                      (string-trim (buffer-string))))))
+        (when (and home (string-prefix-p "/" home))
+          (push (cons host home) appctl--remote-home-cache)
+          home))))
+
+(defun appctl--expand-remote-tilde (path host)
+  "Expand a leading \"~/\" (or bare \"~\") in PATH using HOST's remote home.
+Return PATH unchanged when it needs no expansion, or nil when the remote home
+is required but cannot be determined."
+  (cond ((string-prefix-p "~/" path)
+         (let ((home (appctl--remote-home host)))
+           (and home (concat home (substring path 1)))))
+        ((string= path "~")
+         (appctl--remote-home host))
+        (t path)))
+
+(defun appctl--remote-remap (app)
+  "Return an alist of (REMOTE-PREFIX . LOCAL-PREFIX) for APP's synced sources.
+Nil when APP has no remote deployment.  Lets `next-error' jump from a remote
+traceback path (under the rsync destination) to the local source being
+developed.  A remote \"~\" in the destination is resolved by asking the host
+for its $HOME (cached per session); virtualenv paths are not mapped (rarely
+the subject of development)."
+  (let ((host (appctl--ini-value app "host"))
+        (dir (appctl--ini-value app "directory"))
+        (dst (appctl--ini-value app "dst"))
+        (src (appctl--ini-value app "src")))
+    (when (and host dir dst src)
+      (let ((base (appctl--expand-remote-tilde
+                   (if (string-match-p "\\`[/~]" dst) dst (concat dir "/" dst))
+                   host)))
+        (when base
+          (mapcar (lambda (s)
+                    (cons (concat base "/" (file-name-nondirectory (directory-file-name s)))
+                          (expand-file-name s)))
+                  (split-string src)))))))
 
 (defun appctl--run (app)
   "Start APP (streaming logs in its buffer) if not running, else reload it.
@@ -105,7 +173,8 @@ foreground server to preserve."
                           (concat appctl-program " " app))
           (display-buffer buffer)
           (message "%s reloaded" app))
-      (display-buffer (appctl--comint name (concat appctl-program " " app))))))
+      (display-buffer (appctl--comint name (concat appctl-program " " app)
+                                      (appctl--remote-remap app))))))
 
 (defun appctl-restart ()
   "Restart or start the last used backend application."

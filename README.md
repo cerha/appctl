@@ -31,7 +31,10 @@ Install by symlinking onto your `PATH`, e.g.:
 ## `appctl.el` (Emacs)
 
 Runs an app in a buffer while following its logs, with `next-error` traceback
-navigation and cached sudo passwords for remote hosts.
+navigation and cached sudo passwords for remote hosts.  For remote apps the
+traceback paths (under the rsync destination) are remapped back to the local
+sources being developed, so jumping to an error opens the right local file — a
+`~` in the destination is resolved by asking the host for its `$HOME` (cached).
 
     (require 'appctl)
     (setq appctl-apps '("~/work/foo/app.ini" "~/work/bar/tce1.ini"))
