@@ -317,7 +317,9 @@ class SystemdCtl(AppCtl):
         service = self.config.service
         where = f" on {self.remote.host}" if self.remote else ""
         print(f"{verb} {service} service{where}")
-        cmd = f'sudo systemctl restart {service} && sudo journalctl -u {service} -f'
+        # -o cat drops the syslog prefix (timestamp/host/unit) so tracebacks in
+        # the output stay parsable (File lines at the start of the line).
+        cmd = f'sudo systemctl restart {service} && sudo journalctl -u {service} -f -o cat'
         if self.remote:
             self._ssh_exec(cmd, tty=True)  # TTY for the sudo password prompt.
         else:

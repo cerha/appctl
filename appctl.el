@@ -44,6 +44,9 @@ on a wrong password or by `appctl-forget-password'.")
 (defvar-local appctl--path-remap nil
   "Alist of (REMOTE-PREFIX . LOCAL-PREFIX) rewrites for traceback paths.")
 
+(defvar-local appctl--remap-cache nil
+  "Hash table memoizing remote-to-local filename resolutions in this buffer.")
+
 (defvar appctl--remote-home-cache nil
   "Alist mapping ssh host to its remote $HOME, filled on demand.")
 
@@ -81,7 +84,8 @@ remote-to-local path rewrites for traceback navigation.  Returns the buffer."
       ;; Recognise tracebacks in the output so next-error can jump to them,
       ;; while keeping the comint pty for interactive (sudo) prompts.
       (compilation-shell-minor-mode 1)
-      (setq appctl--path-remap remap)
+      (setq appctl--path-remap remap
+            appctl--remap-cache (make-hash-table :test 'equal))
       (setq-local compilation-parse-errors-filename-function #'appctl--remap-filename)
       (add-hook 'comint-output-filter-functions #'appctl--password-filter nil t)
       (let ((inhibit-read-only t))
@@ -89,15 +93,44 @@ remote-to-local path rewrites for traceback navigation.  Returns the buffer."
       (comint-exec buffer name "sh" nil (list "-c" command)))
     buffer))
 
-(defun appctl--remap-filename (filename)
-  "Rewrite a remote FILENAME to its local source path per `appctl--path-remap'.
-Used as `compilation-parse-errors-filename-function' so `next-error' opens the
-local file being developed instead of the unreachable remote path."
+(defun appctl--find-local-source (tail roots)
+  "Return a local file under ROOTS whose path ends with TAIL, or nil.
+Used to locate a package file imported on the remote from a virtualenv
+\(under .../site-packages/TAIL) among the synced local source trees, whatever
+their internal layout (e.g. a `lib/' package root)."
+  (let ((roots (seq-filter #'file-directory-p roots)))
+    (when (and tail roots)
+      (let ((hits (with-temp-buffer
+                    (when (eq 0 (apply #'call-process "find" nil t nil
+                                       (append roots
+                                               (list "-type" "f"
+                                                     "-not" "-path" "*/.*"  ; skip .git, .claude, ...
+                                                     "-path" (concat "*/" tail)))))
+                      (split-string (buffer-string) "\n" t)))))
+        ;; Prefer the shallowest match (the canonical source, not a nested copy).
+        (car (sort hits (lambda (a b) (< (length a) (length b)))))))))
+
+(defun appctl--resolve-filename (filename)
+  "Map a remote traceback FILENAME to a local source file (or return it as is).
+First try the rsync prefix map; then, for a virtualenv path, look the package
+file up among the local source trees."
   (or (seq-some (lambda (pair)
                   (when (string-prefix-p (car pair) filename)
                     (concat (cdr pair) (substring filename (length (car pair))))))
                 appctl--path-remap)
+      (and (string-match "/\\(?:site\\|dist\\)-packages/\\(.+\\)\\'" filename)
+           (appctl--find-local-source (match-string 1 filename)
+                                      (mapcar #'cdr appctl--path-remap)))
       filename))
+
+(defun appctl--remap-filename (filename)
+  "Rewrite a remote FILENAME to its local source path, memoized per buffer.
+Used as `compilation-parse-errors-filename-function' so `next-error' opens the
+local file being developed instead of the unreachable remote path."
+  (if appctl--remap-cache
+      (or (gethash filename appctl--remap-cache)
+          (puthash filename (appctl--resolve-filename filename) appctl--remap-cache))
+    (appctl--resolve-filename filename)))
 
 (defun appctl--ini-value (app key)
   "Return the (single-line) value of KEY in APP's ini, or nil."
@@ -136,11 +169,11 @@ is required but cannot be determined."
 
 (defun appctl--remote-remap (app)
   "Return an alist of (REMOTE-PREFIX . LOCAL-PREFIX) for APP's synced sources.
-Nil when APP has no remote deployment.  Lets `next-error' jump from a remote
-traceback path (under the rsync destination) to the local source being
-developed.  A remote \"~\" in the destination is resolved by asking the host
-for its $HOME (cached per session); virtualenv paths are not mapped (rarely
-the subject of development)."
+Nil when APP has no remote deployment.  Maps the rsync destination prefixes to
+the local source trees so `next-error' can jump from a remote traceback to the
+local file (see also `appctl--resolve-filename' for virtualenv paths).  A
+remote \"~\" in the destination is resolved by asking the host for its $HOME
+\(cached per session)."
   (let ((host (appctl--ini-value app "host"))
         (dir (appctl--ini-value app "directory"))
         (dst (appctl--ini-value app "dst"))
