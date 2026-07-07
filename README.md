@@ -49,6 +49,11 @@ Install by symlinking onto your `load-path`, e.g.:
 
     ln -s "$PWD/appctl.el" ~/.emacs.d/local/appctl.el
 
+## License
+
+Copyright (c) 2026 Tomáš Cerha.  GNU General Public License v2.0 or later; see
+[COPYING](COPYING).
+
 ## Seeing `print` output
 
 Python block-buffers stdout when it is not a terminal, so `print()` from the
