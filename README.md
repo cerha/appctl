@@ -1,0 +1,44 @@
+# appctl
+
+A small developer utility to start or reload local and remote backend
+applications (WSGI/ASGI apps, API backends, systemd services), plus an Emacs
+front-end.
+
+The primary purpose is the Emacs integration: run the app — local or remote —
+from an editor keystroke and get **all of its output in a single Emacs buffer**,
+with **tracebacks navigable via `next-error`** (jump straight from an error line
+to the offending source).  The standalone script just makes that possible by
+running the app in the foreground and streaming its logs to stdout.
+
+## `appctl.py` (script)
+
+    appctl path/to/app.ini
+
+Detects whether the app is already running: if so it is reloaded, otherwise it
+is started in the foreground (streaming logs).  Works locally and over SSH; the
+backend (`gunicorn`, `uwsgi` or `systemd`) is orthogonal to the location.  See
+the docstring at the top of the script for the full `app.ini` format.
+
+For a remote deployment (an `app.ini` with a `[remote]` section) it first
+rsyncs the configured source trees to the host — only the git-tracked files of
+each source — and then starts or reloads the app there, so the code you are
+editing is always in sync before it runs.
+
+Install by symlinking onto your `PATH`, e.g.:
+
+    ln -s "$PWD/appctl.py" ~/bin/appctl
+
+## `appctl.el` (Emacs)
+
+Runs an app in a buffer while following its logs, with `next-error` traceback
+navigation and cached sudo passwords for remote hosts.
+
+    (require 'appctl)
+    (setq appctl-apps '("~/work/foo/app.ini" "~/work/bar/tce1.ini"))
+    (global-set-key (kbd "M-r") #'appctl-restart)   ; last used app
+    (global-set-key (kbd "M-R") #'appctl-choose)    ; pick an app
+    (add-hook 'comint-mode-hook (lambda () (local-unset-key (kbd "M-r"))))
+
+Install by symlinking onto your `load-path`, e.g.:
+
+    ln -s "$PWD/appctl.el" ~/.emacs.d/local/appctl.el
