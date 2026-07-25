@@ -85,11 +85,28 @@ rejected one.  STRING is the latest chunk of process output."
                         (setq appctl--sudo-password (read-passwd "Sudo password: ")))
                    "\n")))))
 
-(defun appctl--comint (name command &optional remap)
+(defun appctl--stop-process ()
+  "Stop this buffer's process cleanly (SIGINT), waiting for it to exit.
+Run from `kill-buffer-hook' for a local foreground server: closing the buffer
+would otherwise just hang up the pty, which gunicorn/uwsgi treat as a reload,
+leaving the server orphaned with a stale PID file.  SIGINT makes both shut
+down and remove their own PID file, so the next run starts cleanly."
+  (let ((proc (get-buffer-process (current-buffer))))
+    (when (process-live-p proc)
+      (set-process-query-on-exit-flag proc nil)
+      (interrupt-process proc)
+      (let ((i 0))
+        (while (and (process-live-p proc) (< i 30))
+          (accept-process-output proc 0.1)
+          (setq i (1+ i)))))))
+
+(defun appctl--comint (name command &optional remap stop-on-kill)
   "Run COMMAND in a comint buffer named NAME, answering sudo prompts.
 A pty gives ssh -t a terminal, so remote sudo prompts appear as output and are
 handled by `appctl--password-filter'.  REMAP, when non-nil, is an alist of
-remote-to-local path rewrites for traceback navigation.  Returns the buffer."
+remote-to-local path rewrites for traceback navigation.  With STOP-ON-KILL the
+process is stopped when the buffer is killed (see `appctl--stop-process').
+Returns the buffer."
   (let* ((buffer (get-buffer-create name))
          (proc (get-buffer-process buffer)))
     (when proc (delete-process proc))
@@ -103,6 +120,8 @@ remote-to-local path rewrites for traceback navigation.  Returns the buffer."
             appctl--remap-cache (make-hash-table :test 'equal))
       (setq-local compilation-parse-errors-filename-function #'appctl--remap-filename)
       (add-hook 'comint-output-filter-functions #'appctl--password-filter nil t)
+      (when stop-on-kill
+        (add-hook 'kill-buffer-hook #'appctl--stop-process nil t))
       (let ((inhibit-read-only t))
         (erase-buffer))  ; Drop output of the previous run.
       (comint-exec buffer name "sh" nil (list "-c" command)))
@@ -213,16 +232,21 @@ foreground server to preserve."
   (setq appctl-current-app app)
   (save-some-buffers t)
   (let* ((name (concat "appctl: " app))
-         (buffer (get-buffer name)))
-    (if (and (not (string= (appctl--backend app) "systemd"))
-             buffer (process-live-p (get-buffer-process buffer)))
+         (buffer (get-buffer name))
+         (systemd (string= (appctl--backend app) "systemd"))
+         (remote (and (appctl--ini-value app "host") t)))
+    (if (and (not systemd) buffer (process-live-p (get-buffer-process buffer)))
         (progn
           (appctl--comint (concat "appctl reload: " app)
                           (concat appctl-program " " app))
           (display-buffer buffer)
           (message "%s reloaded" app))
+      ;; Stop a local foreground server when its buffer is killed, so it does
+      ;; not linger orphaned; systemd (a journal viewer) and remote servers are
+      ;; not ours to stop this way.
       (display-buffer (appctl--comint name (concat appctl-program " " app)
-                                      (appctl--remote-remap app))))))
+                                      (appctl--remote-remap app)
+                                      (and (not systemd) (not remote)))))))
 
 (defun appctl-restart ()
   "Restart or start the last used backend application."
