@@ -246,9 +246,15 @@ foreground server to preserve."
       ;; Stop a local foreground server when its buffer is killed, so it does
       ;; not linger orphaned; systemd (a journal viewer) and remote servers are
       ;; not ours to stop this way.
-      (display-buffer (appctl--comint name (concat appctl-program " " app)
-                                      (appctl--remote-remap app)
-                                      (and (not systemd) (not remote)))))))
+      (let ((local (and (not systemd) (not remote))))
+        (display-buffer (appctl--comint name (concat appctl-program " " app)
+                                        (appctl--remote-remap app) local))
+        ;; Put the local app's URL on the clipboard and announce it.
+        (let ((port (and local (appctl--ini-value app "port"))))
+          (when port
+            (let ((url (format "http://127.0.0.1:%s" port)))
+              (kill-new url)
+              (message "%s (copied to clipboard)" url))))))))
 
 (defun appctl-restart ()
   "Restart or start the last used backend application."
