@@ -119,6 +119,8 @@ Returns the buffer."
       (setq appctl--path-remap remap
             appctl--remap-cache (make-hash-table :test 'equal))
       (setq-local compilation-parse-errors-filename-function #'appctl--remap-filename)
+      ;; Follow output to the bottom, so a reload's confirmation is visible.
+      (setq-local comint-scroll-to-bottom-on-output t)
       (add-hook 'comint-output-filter-functions #'appctl--password-filter nil t)
       (when stop-on-kill
         (add-hook 'kill-buffer-hook #'appctl--stop-process nil t))
