@@ -53,6 +53,7 @@ import dataclasses
 import os
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -250,6 +251,33 @@ class AppCtl:
             path.unlink(missing_ok=True)  # Stale PID file — treat as not running.
             return False
 
+    def _local_port_holder(self):
+        """Describe what already listens on the local port, or None if it is free.
+
+        A tracked instance is caught earlier by '_is_running' (via the PID
+        file), so a listener here means an untracked one — e.g. a server
+        orphaned by an Emacs crash — which would otherwise just make the new
+        process fail to bind.
+        """
+        port = self.config.port
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.2)
+            if probe.connect_ex(('127.0.0.1', port)) != 0:
+                return None
+        holders = {}
+        try:
+            out = subprocess.run(['lsof', '-nP', f'-iTCP:{port}', '-sTCP:LISTEN', '-Fpc'],
+                                 capture_output=True, text=True).stdout
+        except OSError:
+            out = ''
+        pid = None
+        for line in out.splitlines():
+            if line.startswith('p'):
+                pid = line[1:]
+            elif line.startswith('c') and pid:
+                holders[pid] = line[1:]
+        return ', '.join(f'PID {p} ({c})' for p, c in holders.items()) or 'another process'
+
     def _start(self):
         args, env = self._build_args()
         if self.remote:
@@ -258,6 +286,10 @@ class AppCtl:
             env_str = ' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())
             self._ssh_exec(env_str + ' ' + ' '.join(shlex.quote(a) for a in args), tty=True)
         else:
+            holder = self._local_port_holder()
+            if holder:
+                die(f"Port {self.config.port} is already in use by {holder}. "
+                    f"Stop it (e.g. 'kill <pid>') and try again.")
             print(f"Starting {self.config.app_type} app {self.config.module} "
                   f"on http://127.0.0.1:{self.config.port}")
             os.execve(args[0], args, local_env(**env))

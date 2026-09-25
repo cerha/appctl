@@ -19,6 +19,10 @@ is started in the foreground (streaming logs).  Works locally and over SSH; the
 backend (`gunicorn`, `uwsgi` or `systemd`) is orthogonal to the location.  See
 the docstring at the top of the script for the full `app.ini` format.
 
+If the local port is held by an untracked process (e.g. a server orphaned by
+an editor crash), it says which process holds it instead of leaving the new
+one failing to bind.
+
 For a remote deployment (an `app.ini` with a `[remote]` section) it first
 rsyncs the configured source trees to the host — only the git-tracked files of
 each source — and then starts or reloads the app there, so the code you are
