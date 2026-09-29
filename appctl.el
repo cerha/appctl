@@ -224,6 +224,15 @@ remote \"~\" in the destination is resolved by asking the host for its $HOME
                           (expand-file-name s)))
                   (split-string src)))))))
 
+(defun appctl--url (app)
+  "Return APP's URL: its ini \"url\" if set, else the local port's URL.
+Nil for a remote or systemd app without an explicit \"url\"."
+  (or (appctl--ini-value app "url")
+      (let ((port (and (not (appctl--ini-value app "host"))
+                       (not (string= (appctl--backend app) "systemd"))
+                       (appctl--ini-value app "port"))))
+        (and port (format "http://127.0.0.1:%s" port)))))
+
 (defun appctl--run (app)
   "Start APP (streaming logs in its buffer) if not running, else reload it.
 For a process backend that is already running in its buffer we SIGHUP-reload
@@ -242,19 +251,20 @@ foreground server to preserve."
           (appctl--comint (concat "appctl reload: " app)
                           (concat appctl-program " " app))
           (display-buffer buffer)
-          (message "%s reloaded" app))
+          ;; Show the URL too, to tell apart several running apps.
+          (let ((url (appctl--url app)))
+            (message "%s reloaded%s" app (if url (concat ": " url) ""))))
       ;; Stop a local foreground server when its buffer is killed, so it does
       ;; not linger orphaned; systemd (a journal viewer) and remote servers are
       ;; not ours to stop this way.
       (let ((local (and (not systemd) (not remote))))
         (display-buffer (appctl--comint name (concat appctl-program " " app)
                                         (appctl--remote-remap app) local))
-        ;; Put the local app's URL on the clipboard and announce it.
-        (let ((port (and local (appctl--ini-value app "port"))))
-          (when port
-            (let ((url (format "http://127.0.0.1:%s" port)))
-              (kill-new url)
-              (message "%s (copied to clipboard)" url))))))))
+        ;; Put the app's URL on the clipboard and announce it.
+        (let ((url (appctl--url app)))
+          (when url
+            (kill-new url)
+            (message "%s (copied to clipboard)" url)))))))
 
 (defun appctl-restart ()
   "Restart or start the last used backend application."

@@ -49,6 +49,11 @@ files, absent locally, are left untouched).
     (global-set-key (kbd "M-R") #'appctl-choose)    ; pick an app
     (add-hook 'comint-mode-hook (lambda () (local-unset-key (kbd "M-r"))))
 
+On start the app's URL is copied to the clipboard and shown; on reload it is
+shown again, to tell several running apps apart.  For a local process backend
+it is derived from the port; set `url` in `[app]` to override it or to have
+one for a remote or systemd app.
+
 Install by symlinking onto your `load-path`, e.g.:
 
     ln -s "$PWD/appctl.el" ~/.emacs.d/local/appctl.el

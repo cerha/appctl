@@ -25,8 +25,8 @@ it is started in the foreground (streaming logs). This works both locally and
 on a remote host — see the [remote] section. Location (local vs remote) is
 orthogonal to the backend; either combination is valid.
 
-The systemd backend uses only 'backend' and 'service' (the unit manages the
-process, so module/port/venv/config/type do not apply); all other [app]
+The systemd backend uses only 'backend', 'service' and 'url' (the unit manages
+the process, so module/port/venv/config/type do not apply); the other [app]
 options are for the process backends gunicorn and uwsgi.
 
   [app]
@@ -39,6 +39,7 @@ options are for the process backends gunicorn and uwsgi.
   config_file = config.py  # gunicorn/uwsgi: relative to site dir, or absolute (default: config.py)
   venv = myenv             # gunicorn/uwsgi: pyenv name, or path relative to site dir (default: .python-version)
   python_path = lib        # uwsgi only: extra sys.path entry relative to site dir
+  url = https://api.example.com  # any: URL shown by appctl.el (default: http://127.0.0.1:<port> when local)
 
   [remote]                 # optional; rsync sources then start/reload on remote host
   host = tce               # required SSH target
