@@ -63,6 +63,11 @@ Local PID files live in `~/.cache/appctl/`, not in `/tmp`: macOS
 writes its PID file only on start and reload.  Remote PID files stay in `/tmp`:
 the remote commands quote the path, so `~` would not expand there.
 
+A PID file may still get lost (e.g. one in `/tmp` written by an older appctl).
+If the port holder is our own server anyway (its master's command line names
+our current or legacy `/tmp` PID file), `_start` recreates the PID file and
+reloads the server instead of failing.
+
 ## Dev workflow
 
 - `appctl.py` runs as a fresh subprocess each invocation, so its changes take

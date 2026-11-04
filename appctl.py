@@ -204,9 +204,12 @@ class AppCtl:
     def _slug(self):
         return self.site_dir.replace('/', '-').strip('-')
 
+    def _legacy_pid_file(self):
+        return f'/tmp/appctl-{self._slug()}.pid'
+
     def _pid_file(self):
         if self.remote:
-            return f'/tmp/appctl-{self._slug()}.pid'
+            return self._legacy_pid_file()
         # Not in /tmp: macOS deletes files there which were not accessed for
         # 3 days, while the server writes its PID file only on start and reload.
         return os.path.expanduser(f'~/.cache/appctl/{self._slug()}.pid')
@@ -258,19 +261,21 @@ class AppCtl:
             path.unlink(missing_ok=True)  # Stale PID file — treat as not running.
             return False
 
-    def _local_port_holder(self):
-        """Describe what already listens on the local port, or None if it is free.
+    def _local_port_holders(self):
+        """Return {pid: command name} of the processes listening on the local port.
 
         A tracked instance is caught earlier by '_is_running' (via the PID
         file), so a listener here means an untracked one — e.g. a server
-        orphaned by an Emacs crash — which would otherwise just make the new
-        process fail to bind.
+        orphaned by an Emacs crash or one whose PID file was lost — which
+        would otherwise just make the new process fail to bind.  The result
+        is non-empty ({'?': 'another process'}) when the port is taken, but
+        the holders can not be determined.
         """
         port = self.config.port
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.2)
             if probe.connect_ex(('127.0.0.1', port)) != 0:
-                return None
+                return {}
         holders = {}
         try:
             out = subprocess.run(['lsof', '-nP', f'-iTCP:{port}', '-sTCP:LISTEN', '-Fpc'],
@@ -283,7 +288,35 @@ class AppCtl:
                 pid = line[1:]
             elif line.startswith('c') and pid:
                 holders[pid] = line[1:]
-        return ', '.join(f'PID {p} ({c})' for p, c in holders.items()) or 'another process'
+        return holders or {'?': 'another process'}
+
+    def _adopt(self, holders):
+        """Recreate the lost PID file if 'holders' are our own server.
+
+        The server is recognized by the PID file in its command line (the
+        current or the legacy one).  Its master process is the holder whose
+        parent is not a holder itself (the workers share the listening socket).
+        Returns True if the PID file was recreated.
+        """
+        try:
+            out = subprocess.run(['ps', '-o', 'pid=,ppid=,command=', '-p', ','.join(holders)],
+                                 capture_output=True, text=True).stdout
+        except OSError:
+            return False
+        procs = {}
+        for line in out.splitlines():
+            pid, ppid, command = line.split(None, 2)
+            procs[pid] = (ppid, command)
+        pid_files = (self._pid_file(), self._legacy_pid_file())
+        masters = [pid for pid, (ppid, command) in procs.items()
+                   if ppid not in procs and any(f' {pf} ' in command + ' ' for pf in pid_files)]
+        if len(masters) != 1:
+            return False
+        print(f"Adopting the running server (pid {masters[0]}), its PID file was lost")
+        path = Path(self._pid_file())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(masters[0] + '\n')
+        return True
 
     def _start(self):
         args, env = self._build_args()
@@ -293,8 +326,13 @@ class AppCtl:
             env_str = ' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())
             self._ssh_exec(env_str + ' ' + ' '.join(shlex.quote(a) for a in args), tty=True)
         else:
-            holder = self._local_port_holder()
-            if holder:
+            holders = self._local_port_holders()
+            if holders:
+                if '?' not in holders and self._adopt(holders):
+                    self._reload()
+                    return
+                holder = ('another process' if '?' in holders else
+                          ', '.join(f'PID {p} ({c})' for p, c in holders.items()))
                 die(f"Port {self.config.port} is already in use by {holder}. "
                     f"Stop it (e.g. 'kill <pid>') and try again.")
             Path(self._pid_file()).parent.mkdir(parents=True, exist_ok=True)
