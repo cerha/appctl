@@ -58,6 +58,11 @@ An orphan can still outlive an Emacs crash or `kill -9`.  It has no valid PID
 file, so `_start` would otherwise just fail to bind; instead it probes the port
 and reports which process holds it.
 
+Local PID files live in `~/.cache/appctl/`, not in `/tmp`: macOS
+(`tmp_cleaner`) deletes files there not accessed for 3 days, and the server
+writes its PID file only on start and reload.  Remote PID files stay in `/tmp`:
+the remote commands quote the path, so `~` would not expand there.
+
 ## Dev workflow
 
 - `appctl.py` runs as a fresh subprocess each invocation, so its changes take

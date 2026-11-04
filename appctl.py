@@ -201,9 +201,15 @@ class AppCtl:
         return subprocess.run(['ssh', self.remote.host, cmd],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
+    def _slug(self):
+        return self.site_dir.replace('/', '-').strip('-')
+
     def _pid_file(self):
-        slug = self.site_dir.replace('/', '-').strip('-')
-        return f'/tmp/appctl-{slug}.pid'
+        if self.remote:
+            return f'/tmp/appctl-{self._slug()}.pid'
+        # Not in /tmp: macOS deletes files there which were not accessed for
+        # 3 days, while the server writes its PID file only on start and reload.
+        return os.path.expanduser(f'~/.cache/appctl/{self._slug()}.pid')
 
     def _config_file(self):
         cf = self.config.config_file
@@ -291,6 +297,7 @@ class AppCtl:
             if holder:
                 die(f"Port {self.config.port} is already in use by {holder}. "
                     f"Stop it (e.g. 'kill <pid>') and try again.")
+            Path(self._pid_file()).parent.mkdir(parents=True, exist_ok=True)
             print(f"Starting {self.config.app_type} app {self.config.module} "
                   f"on http://127.0.0.1:{self.config.port}")
             os.execve(args[0], args, local_env(**env))
